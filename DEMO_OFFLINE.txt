@@ -1,0 +1,25 @@
+DEMO OFFLINE · log chạy cục bộ, không phải log GitHub Actions
+
+[1] Bản cố ý bỏ phép chia 1000.
+F                                                                        [100%]
+=================================== FAILURES ===================================
+_______________________________ test_met_sang_km _______________________________
+
+    def test_met_sang_km():
+>       assert to_km(2500, unit="m") == 2.5
+E       AssertionError: assert 2500 == 2.5
+E        +  where 2500 = to_km(2500, unit='m')
+
+tests/test_features.py:13: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_features.py::test_met_sang_km - AssertionError: assert 2500...
+1 failed in 0.02s
+
+[2] Bản đúng sau khi khôi phục phép chia 1000.
+.......                                                                  [100%]
+7 passed in 0.02s
+SMOKE OK | train=200, validation=80
+MAE champion=2.723 phút | challenger=1.981 phút
+MAE tổng: champion=2.732, challenger=1.971, n=80
+MAE xa: champion=2.467, challenger=1.935, n=39
+GATE PASSED (offline); chưa quyết định promote production.
