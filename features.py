@@ -8,7 +8,8 @@ def to_km(value: float, unit: str) -> float:
     if not isfinite(value) or value < 0:
         raise ValueError("distance phải hữu hạn, không âm")
     if unit == "m":
-        return value / 1000
+        # return value / 1000
+        return float(value)
     if unit == "km":
         return float(value)
     raise ValueError("unit phải là m hoặc km")
