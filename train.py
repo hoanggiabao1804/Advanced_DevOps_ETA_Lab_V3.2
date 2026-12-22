@@ -1,9 +1,13 @@
-"""Hai phiên bản hồi quy tối giản, không dùng dữ liệu tương lai để fit."""
+"""ANN dự báo ETA theo phút, không dùng dữ liệu tương lai để fit."""
 import argparse
 import csv
 import math
 from pathlib import Path
 from statistics import mean
+
+from sklearn.neural_network import MLPRegressor
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from features import to_km
 
@@ -28,29 +32,34 @@ def time_split(orders):
     return train, val
 
 
-def fit_line(rows):
-    x = [r["distance_km"] for r in rows]
-    y = [r["actual_minutes"] for r in rows]
-    x_mean, y_mean = mean(x), mean(y)
-    denominator = sum((v - x_mean) ** 2 for v in x)
-    if denominator == 0:
-        return y_mean, 0.0
-    slope = sum((a - x_mean) * (b - y_mean) for a, b in zip(x, y)) / denominator
-    return y_mean - slope * x_mean, slope
+def model_features(row, use_peak):
+    values = [row["distance_km"]]
+    if use_peak:
+        values.append(row["peak"])
+    return values
+
+
+def fit_ann(rows, use_peak=False):
+    """Chuẩn hóa đặc trưng và fit MLP một tầng ẩn với seed cố định."""
+    if not rows:
+        raise ValueError("Cần dữ liệu huấn luyện")
+    model = make_pipeline(
+        StandardScaler(),
+        MLPRegressor(hidden_layer_sizes=(8,), solver="lbfgs", alpha=1.0,
+                     max_iter=1000, random_state=2401),
+    )
+    model.fit([model_features(row, use_peak) for row in rows],
+              [row["actual_minutes"] for row in rows])
+    return {"estimator": model, "use_peak": use_peak}
 
 
 def fit_models(train):
-    overall = fit_line(train)
-    groups = {}
-    for peak in (0, 1):
-        group = [r for r in train if r["peak"] == peak]
-        groups[peak] = fit_line(group) if len(group) >= 2 else overall
-    return overall, groups
+    return fit_ann(train), fit_ann(train, use_peak=True)
 
 
 def predict(model, km, peak):
-    intercept, slope = model[peak] if isinstance(model, dict) else model
-    return intercept + slope * km
+    row = {"distance_km": km, "peak": peak}
+    return float(model["estimator"].predict([model_features(row, model["use_peak"])])[0])
 
 
 def mae(rows, model):

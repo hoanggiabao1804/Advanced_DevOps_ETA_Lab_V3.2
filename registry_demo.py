@@ -11,14 +11,12 @@ from train import fit_models, load_orders, time_split
 
 
 class ETAModel(mlflow.pyfunc.PythonModel):
-    def __init__(self, coefficients):
-        self.coefficients = coefficients
+    def __init__(self, model):
+        self.model = model
 
     def predict(self, context, model_input, params=None):
-        return [
-            self.coefficients[int(peak)][0] + self.coefficients[int(peak)][1] * km
-            for km, peak in zip(model_input["distance_km"], model_input["peak"])
-        ]
+        columns = ["distance_km", "peak"] if self.model["use_peak"] else ["distance_km"]
+        return self.model["estimator"].predict(model_input[columns].to_numpy()).tolist()
 
 
 def main():
@@ -41,16 +39,17 @@ def main():
     simple, groups = fit_models(train)
     sample = pd.DataFrame({"distance_km": [2.5, 6.5], "peak": [0, 1]})
 
-    def register(coefficients, run_name):
+    def register(model, run_name):
         with mlflow.start_run(experiment_id=experiment_id, run_name=run_name):
             logged = mlflow.pyfunc.log_model(
-                name="model", python_model=ETAModel(coefficients),
-                input_example=sample, pip_requirements=[f"mlflow=={mlflow.__version__}"],
+                name="model", python_model=ETAModel(model),
+                input_example=sample,
+                pip_requirements=[f"mlflow=={mlflow.__version__}", "scikit-learn==1.10.0"],
             )
             return mlflow.register_model(logged.model_uri, "eta-model").version
 
-    old = register({0: simple, 1: simple}, "linear-baseline")
-    new = register(groups, "linear-by-peak")
+    old = register(simple, "ann-distance")
+    new = register(groups, "ann-distance-and-peak")
     client.set_registered_model_alias("eta-model", "champion", old)
     client.set_registered_model_alias("eta-model", "challenger", new)
     alias_uri = "models:/eta-model@champion"
