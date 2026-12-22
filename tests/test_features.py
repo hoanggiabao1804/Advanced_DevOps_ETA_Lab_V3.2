@@ -1,7 +1,7 @@
 import pytest
 
 from features import to_km
-from train import load_orders, time_split
+from train import fit_models, load_orders, mae, predict, time_split
 
 
 @pytest.fixture
@@ -32,3 +32,12 @@ def test_tach_theo_thoi_gian(orders):
     assert len(train) == 240 and len(val) == 80
     assert train[-1]["ordered_at"] < val[0]["ordered_at"]
     assert {r["order_id"] for r in train}.isdisjoint(r["order_id"] for r in val)
+
+
+def test_ann_dung_peak_va_cai_thien_mae(orders):
+    train, val = time_split(orders)
+    baseline, challenger = fit_models(train)
+    assert baseline["estimator"].named_steps["mlpregressor"].hidden_layer_sizes == (8,)
+    assert predict(baseline, 6.5, 0) == predict(baseline, 6.5, 1)
+    assert predict(challenger, 6.5, 1) > predict(challenger, 6.5, 0)
+    assert mae(val, challenger) < mae(val, baseline)
