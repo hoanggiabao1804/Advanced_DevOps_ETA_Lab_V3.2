@@ -1,4 +1,4 @@
-"""Hai phiên bản hồi quy tối giản, không dùng dữ liệu tương lai để fit."""
+"""Dự đoán xác suất đơn hàng mất hơn 30 phút bằng Logistic Regression."""
 import argparse
 import csv
 import math
@@ -8,6 +8,7 @@ from statistics import mean
 from features import to_km
 
 DATA = Path(__file__).parent / "data" / "eta_orders.csv"
+LATE_THRESHOLD = 30.0
 
 
 def load_orders(path=DATA):
@@ -28,33 +29,78 @@ def time_split(orders):
     return train, val
 
 
-def fit_line(rows):
-    x = [r["distance_km"] for r in rows]
-    y = [r["actual_minutes"] for r in rows]
-    x_mean, y_mean = mean(x), mean(y)
-    denominator = sum((v - x_mean) ** 2 for v in x)
-    if denominator == 0:
-        return y_mean, 0.0
-    slope = sum((a - x_mean) * (b - y_mean) for a, b in zip(x, y)) / denominator
-    return y_mean - slope * x_mean, slope
+def _sigmoid(value):
+    if value >= 0:
+        return 1 / (1 + math.exp(-value))
+    exp_value = math.exp(value)
+    return exp_value / (1 + exp_value)
+
+
+def _features(row, use_peak):
+    values = [row["distance_km"]]
+    if use_peak:
+        values.append(row["peak"])
+    return values
+
+
+def fit_logistic(rows, use_peak=False):
+    """Fit batch gradient descent với chuẩn hóa đặc trưng và L2 nhẹ."""
+    if not rows:
+        raise ValueError("Cần dữ liệu huấn luyện")
+    labels = [int(row["actual_minutes"] > LATE_THRESHOLD) for row in rows]
+    if len(set(labels)) < 2:
+        raise ValueError("Tập huấn luyện cần cả hai lớp ETA")
+    raw = [_features(row, use_peak) for row in rows]
+    centers = [mean(column) for column in zip(*raw)]
+    scales = [math.sqrt(mean((value - center) ** 2 for value in column)) or 1.0
+              for column, center in zip(zip(*raw), centers)]
+    normalized = [[(value - center) / scale
+                   for value, center, scale in zip(row, centers, scales)] for row in raw]
+    weights = [0.0] * (len(centers) + 1)
+    rate = 0.1
+    regularization = 0.01
+    for _ in range(2000):
+        gradients = [0.0] * len(weights)
+        for values, label in zip(normalized, labels):
+            error = _sigmoid(weights[0] + sum(w * x for w, x in zip(weights[1:], values))) - label
+            gradients[0] += error
+            for index, value in enumerate(values, 1):
+                gradients[index] += error * value
+        weights[0] -= rate * gradients[0] / len(rows)
+        for index in range(1, len(weights)):
+            weights[index] -= rate * (gradients[index] / len(rows) + regularization * weights[index])
+    return {"weights": weights, "centers": centers, "scales": scales,
+            "use_peak": use_peak}
 
 
 def fit_models(train):
-    overall = fit_line(train)
-    groups = {}
-    for peak in (0, 1):
-        group = [r for r in train if r["peak"] == peak]
-        groups[peak] = fit_line(group) if len(group) >= 2 else overall
-    return overall, groups
+    return fit_logistic(train), fit_logistic(train, use_peak=True)
 
 
 def predict(model, km, peak):
-    intercept, slope = model[peak] if isinstance(model, dict) else model
-    return intercept + slope * km
+    raw = [km, peak] if model["use_peak"] else [km]
+    values = [(value - center) / scale for value, center, scale in
+              zip(raw, model["centers"], model["scales"])]
+    score = model["weights"][0] + sum(w * x for w, x in zip(model["weights"][1:], values))
+    return _sigmoid(score)
 
 
-def mae(rows, model):
-    return mean(abs(r["actual_minutes"] - predict(model, r["distance_km"], r["peak"])) for r in rows)
+def log_loss(rows, model):
+    if not rows:
+        raise ValueError("Cần dữ liệu đánh giá")
+    epsilon = 1e-15
+    losses = []
+    for row in rows:
+        label = int(row["actual_minutes"] > LATE_THRESHOLD)
+        probability = predict(model, row["distance_km"], row["peak"])
+        probability = min(1 - epsilon, max(epsilon, probability))
+        losses.append(-label * math.log(probability) - (1 - label) * math.log1p(-probability))
+    return mean(losses)
+
+
+def accuracy(rows, model):
+    return mean((predict(model, row["distance_km"], row["peak"]) >= 0.5) ==
+                (row["actual_minutes"] > LATE_THRESHOLD) for row in rows)
 
 
 def main():
@@ -66,10 +112,12 @@ def main():
         train = train[:200]
         assert len(train) == 200
     base, candidate = fit_models(train)
-    scores = (mae(val, base), mae(val, candidate))
+    scores = (log_loss(val, base), log_loss(val, candidate))
     assert all(math.isfinite(v) for v in scores)
     print(f"{'SMOKE' if args.smoke else 'TRAIN'} OK | train={len(train)}, validation={len(val)}")
-    print(f"MAE champion={scores[0]:.3f} phút | challenger={scores[1]:.3f} phút")
+    print(f"Log loss (> {LATE_THRESHOLD:g} phút): baseline={scores[0]:.3f} | "
+          f"challenger={scores[1]:.3f}")
+    print(f"Accuracy: baseline={accuracy(val, base):.3f} | challenger={accuracy(val, candidate):.3f}")
 
 
 if __name__ == "__main__":
