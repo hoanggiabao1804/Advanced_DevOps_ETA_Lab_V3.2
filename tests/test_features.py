@@ -1,7 +1,7 @@
 import pytest
 
 from features import to_km
-from train import load_orders, time_split
+from train import fit_bayesian_line, load_orders, predict, predict_std, time_split
 
 
 @pytest.fixture
@@ -32,3 +32,10 @@ def test_tach_theo_thoi_gian(orders):
     assert len(train) == 240 and len(val) == 80
     assert train[-1]["ordered_at"] < val[0]["ordered_at"]
     assert {r["order_id"] for r in train}.isdisjoint(r["order_id"] for r in val)
+
+
+def test_bayesian_posterior_giam_bat_dinh_khi_co_them_du_lieu(orders):
+    small = fit_bayesian_line(orders[:20])
+    large = fit_bayesian_line(orders[:200])
+    assert 0 < predict_std(large, 6.5, 1) < predict_std(small, 6.5, 1)
+    assert 0 < predict(large, 6.5, 1) < 100

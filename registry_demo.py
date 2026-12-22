@@ -49,8 +49,8 @@ def main():
             )
             return mlflow.register_model(logged.model_uri, "eta-model").version
 
-    old = register({0: simple, 1: simple}, "linear-baseline")
-    new = register(groups, "linear-by-peak")
+    old = register({0: simple, 1: simple}, "bayesian-baseline")
+    new = register(groups, "bayesian-by-peak")
     client.set_registered_model_alias("eta-model", "champion", old)
     client.set_registered_model_alias("eta-model", "challenger", new)
     alias_uri = "models:/eta-model@champion"
