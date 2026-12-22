@@ -1,4 +1,4 @@
-"""Hai phiên bản hồi quy tối giản, không dùng dữ liệu tương lai để fit."""
+"""Hồi quy tuyến tính Bayesian cho ETA, không dùng dữ liệu tương lai để fit."""
 import argparse
 import csv
 import math
@@ -8,6 +8,9 @@ from statistics import mean
 from features import to_km
 
 DATA = Path(__file__).parent / "data" / "eta_orders.csv"
+NOISE_VARIANCE = 9.0  # likelihood Gaussian với độ lệch chuẩn cố định 3 phút
+INTERCEPT_PRIOR_VARIANCE = 10000.0
+SLOPE_PRIOR_VARIANCE = 100.0
 
 
 def load_orders(path=DATA):
@@ -28,29 +31,49 @@ def time_split(orders):
     return train, val
 
 
-def fit_line(rows):
-    x = [r["distance_km"] for r in rows]
-    y = [r["actual_minutes"] for r in rows]
-    x_mean, y_mean = mean(x), mean(y)
-    denominator = sum((v - x_mean) ** 2 for v in x)
-    if denominator == 0:
-        return y_mean, 0.0
-    slope = sum((a - x_mean) * (b - y_mean) for a, b in zip(x, y)) / denominator
-    return y_mean - slope * x_mean, slope
+def fit_bayesian_line(rows):
+    """Posterior Gaussian của intercept và slope với prior N(0, variance)."""
+    if not rows:
+        raise ValueError("Cần dữ liệu huấn luyện")
+    x = [row["distance_km"] for row in rows]
+    y = [row["actual_minutes"] for row in rows]
+    # Precision posterior = precision prior + XᵀX / variance nhiễu.
+    a = 1 / INTERCEPT_PRIOR_VARIANCE + len(rows) / NOISE_VARIANCE
+    b = sum(x) / NOISE_VARIANCE
+    c = 1 / SLOPE_PRIOR_VARIANCE + sum(value * value for value in x) / NOISE_VARIANCE
+    determinant = a * c - b * b
+    variance_intercept = c / determinant
+    covariance = -b / determinant
+    variance_slope = a / determinant
+    target_intercept = sum(y) / NOISE_VARIANCE
+    target_slope = sum(distance * minutes for distance, minutes in zip(x, y)) / NOISE_VARIANCE
+    intercept = variance_intercept * target_intercept + covariance * target_slope
+    slope = covariance * target_intercept + variance_slope * target_slope
+    return intercept, slope, (variance_intercept, covariance, variance_slope)
 
 
 def fit_models(train):
-    overall = fit_line(train)
+    overall = fit_bayesian_line(train)
     groups = {}
     for peak in (0, 1):
         group = [r for r in train if r["peak"] == peak]
-        groups[peak] = fit_line(group) if len(group) >= 2 else overall
+        groups[peak] = fit_bayesian_line(group) if group else overall
     return overall, groups
 
 
 def predict(model, km, peak):
-    intercept, slope = model[peak] if isinstance(model, dict) else model
+    intercept, slope, _ = model[peak] if isinstance(model, dict) else model
     return intercept + slope * km
+
+
+def predict_std(model, km, peak):
+    """Độ lệch chuẩn dự báo, gồm bất định tham số và nhiễu quan sát."""
+    _, _, (variance_intercept, covariance, variance_slope) = (
+        model[peak] if isinstance(model, dict) else model
+    )
+    variance = (NOISE_VARIANCE + variance_intercept + 2 * km * covariance
+                + km * km * variance_slope)
+    return math.sqrt(variance)
 
 
 def mae(rows, model):
@@ -70,6 +93,11 @@ def main():
     assert all(math.isfinite(v) for v in scores)
     print(f"{'SMOKE' if args.smoke else 'TRAIN'} OK | train={len(train)}, validation={len(val)}")
     print(f"MAE champion={scores[0]:.3f} phút | challenger={scores[1]:.3f} phút")
+    sample_km, sample_peak = 6.5, 1
+    estimate = predict(candidate, sample_km, sample_peak)
+    uncertainty = predict_std(candidate, sample_km, sample_peak)
+    print(f"Ví dụ 6.5 km, giờ cao điểm: ETA={estimate:.2f} ± {1.96 * uncertainty:.2f} phút "
+          "(khoảng dự báo xấp xỉ 95%)")
 
 
 if __name__ == "__main__":

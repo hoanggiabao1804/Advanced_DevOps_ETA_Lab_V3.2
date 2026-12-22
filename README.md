@@ -1,6 +1,6 @@
 # Lab ETA V3.2: kiểm thử, CI và rollback model
 
-Bộ mã minh họa cho **Advanced DevOps**, dùng ở slide 63, 65 và 70. Toàn bộ dữ liệu là giả lập. ETA (*Estimated Time of Arrival*) trong lab là **số phút giao dự báo**, không phải thời gian phản hồi API. Lab không tái tạo mô hình DeepETA của Uber, không triển khai dịch vụ giao hàng và không dùng tài khoản MLflow cloud.
+Bộ mã minh họa cho **Advanced DevOps**, dùng ở slide 63, 65 và 70. Toàn bộ dữ liệu là giả lập. ETA (*Estimated Time of Arrival*) trong lab là **số phút giao dự báo**, không phải thời gian phản hồi API. Nhánh này dùng hồi quy tuyến tính Bayesian để dự báo ETA và độ bất định. Lab không tái tạo mô hình DeepETA của Uber, không triển khai dịch vụ giao hàng và không dùng tài khoản MLflow cloud.
 
 **Ba việc khác nhau:** test kiểm cách chuyển đổi dữ liệu; quality gate kiểm chất lượng dự báo; Model Registry quản lý phiên bản và giúp quay về bản ổn định. **Lộ trình giảng:** Slide 63 (8 phút): chạy test **xanh → đỏ → xanh**, mục 2. Slide 65: nếu chiếu live phần registry, chuẩn bị trước mục 5. Slide 70: giao mục 3 và 5, dùng mục 4 nếu muốn sinh viên xem CI trên một pull request thật. Các bước cục bộ được kiểm thử trên Mac với Python **3.12.3**; GitHub Actions dùng Python **3.11** và được mô phỏng cục bộ, chưa xác minh bằng PR thật.
 
@@ -28,7 +28,7 @@ cp -R "$LAB/." "$DEMO/" && cd "$DEMO" &&
 python -m pytest -q
 ```
 
-Kỳ vọng **`7 passed`**. Bộ test kiểm chuyển đổi mét → km, giữ nguyên giá trị km, dải khoảng cách của dữ liệu, từ chối giá trị không hợp lệ và chia tập đúng thời gian.
+Kỳ vọng **`8 passed`**. Bộ test kiểm chuyển đổi mét → km, giữ nguyên giá trị km, dải khoảng cách của dữ liệu, từ chối giá trị không hợp lệ, chia tập đúng thời gian và độ bất định của mô hình Bayesian.
 
 ### Đỏ: mô phỏng bỏ quên phép chia
 
@@ -45,7 +45,7 @@ Lưu và chạy riêng test đổi mét sang km để sinh viên dễ đọc l�
 python -m pytest -q -k met_sang_km
 ```
 
-Kỳ vọng **`1 failed, 6 deselected`**; test muốn `2.5`, thực tế nhận `2500`. Nếu chạy cả suite ở trạng thái đỏ, kỳ vọng **`2 failed, 5 passed`**: ngoài test đổi đơn vị, test kiểm dải khoảng cách cũng phát hiện lỗi. Đây là lỗi ta **cố ý tạo**, không phải lỗi cài đặt. Một API vẫn có thể trả HTTP 200 khi đơn vị sai như vậy.
+Kỳ vọng **`1 failed, 7 deselected`**; test muốn `2.5`, thực tế nhận `2500`. Nếu chạy cả suite ở trạng thái đỏ, ít nhất test đổi đơn vị và test kiểm dải khoảng cách sẽ phát hiện lỗi. Đây là lỗi ta **cố ý tạo**, không phải lỗi cài đặt. Một API vẫn có thể trả HTTP 200 khi đơn vị sai như vậy.
 
 ### Xanh lại: sửa nguyên nhân, giữ test
 
@@ -55,7 +55,7 @@ Kỳ vọng **`1 failed, 6 deselected`**; test muốn `2.5`, thực tế nhận 
 python -m pytest -q
 ```
 
-Kỳ vọng **`7 passed`**. Khi giảng: khoảng 2 phút xanh, 3 phút đọc lỗi đỏ, 3 phút sửa và chốt. Nếu không chạy live được, chiếu `DEMO_OFFLINE.txt`; đây là log dự phòng của pytest, không phải log GitHub.
+Kỳ vọng **`8 passed`**. Khi giảng: khoảng 2 phút xanh, 3 phút đọc lỗi đỏ, 3 phút sửa và chốt. Nếu không chạy live được, chiếu `DEMO_OFFLINE.txt`; đây là log minh họa cục bộ, không phải log GitHub.
 
 ## 3. Dữ liệu, huấn luyện và cổng chất lượng
 
@@ -73,9 +73,9 @@ python gate.py --baseline champion
 | `train.py` | Fit hai mô hình trên đủ tập train | `TRAIN OK \| train=240, validation=80` |
 | `gate.py --baseline champion` | So MAE trên cùng 80 đơn và riêng nhóm đơn xa | `GATE PASSED (offline)` |
 
-**Hai mô hình:** baseline/champion dùng một đường hồi quy tuyến tính theo khoảng cách; challenger dùng hai đường riêng cho giờ cao điểm và giờ thường. **MAE** là trung bình độ lệch tuyệt đối (phút), càng thấp càng tốt. Với CSV gốc, gate cho MAE toàn tập khoảng **2,732 → 1,971** và nhóm đơn xa **2,467 → 1,935** (39 đơn xa). Điều kiện: challenger không kém về MAE tổng, và MAE nhóm **> 5 km** không vượt baseline quá **1 phút**. Không có đơn xa hoặc không đạt điều kiện thì gate trả lỗi.
+**Hai mô hình:** cả baseline/champion và challenger đều dùng hồi quy tuyến tính Bayesian. Baseline fit một đường theo khoảng cách; challenger fit hai đường riêng cho giờ cao điểm và giờ thường. Mô hình giả định nhiễu Gaussian với độ lệch chuẩn 3 phút, prior Gaussian cho intercept và slope; `train.py` tính posterior và in khoảng dự báo xấp xỉ 95% cho một đơn mẫu. `±` thể hiện bất định dự báo theo giả định này, không phải bảo đảm về độ phủ ngoài thực tế. **MAE** là trung bình độ lệch tuyệt đối (phút), càng thấp càng tốt. Với CSV gốc, gate cho MAE toàn tập khoảng **2,732 → 1,971** và nhóm đơn xa **2,467 → 1,935** (39 đơn xa). Điều kiện: challenger không kém về MAE tổng, và MAE nhóm **> 5 km** không vượt baseline quá **1 phút**. Không có đơn xa hoặc không đạt điều kiện thì gate trả lỗi.
 
-**Vì sao không thay test bằng gate?** Khi bỏ phép chia mét → km, cả baseline và challenger có thể học và được đánh giá trên cùng đặc trưng sai. Trên bộ dữ liệu lab, gate vẫn có thể báo đạt (MAE tổng khoảng **4,470 → 4,410**; nhóm đơn xa bị đếm thành **65** thay vì **39**). Test đổi đơn vị và test dải khoảng cách mới bắt lỗi này. Khôi phục `/ 1000` và kiểm lại `7 passed` trước khi so MAE với bảng trên.
+**Vì sao không thay test bằng gate?** Khi bỏ phép chia mét → km, cả baseline và challenger có thể học và được đánh giá trên cùng đặc trưng sai. Gate vẫn có thể báo đạt dù dữ liệu đầu vào sai; nhóm đơn xa có thể bị đếm sai. Test đổi đơn vị và test dải khoảng cách mới bắt lỗi này. Khôi phục `/ 1000` và kiểm lại `8 passed` trước khi so MAE với bảng trên.
 
 Trong lệnh gate, `champion` là **baseline được fit lại trong lab**, không phải truy vấn MLflow. Gate chỉ đánh giá offline, không tự đổi alias hay deploy. Số liệu canary trong bài tập slide 67 là ví dụ khác.
 
@@ -115,7 +115,7 @@ Script dùng SQLite và artifact cục bộ trong `.eta_mlflow/`:
 
 Đọc ba dòng **Trước promote**, **Sau promote** và **Sau rollback + reload**. Với CSV gốc, dự báo lần lượt khoảng **`[19.42, 30.03]` → `[18.34, 34.75]` → `[19.42, 30.03]`** (phút), rồi hiện **`REGISTRY OK`**. DB mới tạo version **1 và 2**; chạy thêm một lần trên cùng DB tạo **3 và 4**. Đọc version từ log thay vì chờ 7 và 8 như số minh họa trên slide. MLflow có thể in cảnh báo về type hints, cột số nguyên hoặc thông báo khởi tạo DB; nếu có `REGISTRY OK` và ba mốc dự báo đúng thì các thông báo đó không làm hỏng demo. Muốn tách một lượt chạy mới, có thể dùng `python registry_demo.py --store "$(mktemp -d)"`; khi đó DB không nằm trong `.eta_mlflow/` mặc định.
 
-**Điểm cần dạy:** Đổi alias chỉ đổi nơi con trỏ trỏ tới. Tiến trình serving đã nạp model không tự đổi; cần reload và xác minh version. Nếu lỗi ở bước đổi đơn vị, rollback model mà giữ transform sai là chưa sửa được lỗi. Script chỉ chứng minh alias và reload trên máy, không xác nhận một rollout production an toàn. [Tài liệu MLflow Model Registry](https://mlflow.org/docs/latest/ml/model-registry/workflow/).
+**Điểm cần dạy:** Đổi alias chỉ đổi nơi con trỏ trỏ tới. Tiến trình serving đã nạp model không tự đổi; cần reload và xác minh version. Registry demo chỉ xuất trung bình dự báo, còn `train.py` cũng có thể tính độ bất định. Nếu lỗi ở bước đổi đơn vị, rollback model mà giữ transform sai là chưa sửa được lỗi. Script chỉ chứng minh alias và reload trên máy, không xác nhận một rollout production an toàn. [Tài liệu MLflow Model Registry](https://mlflow.org/docs/latest/ml/model-registry/workflow/).
 
 **Muốn xem bằng giao diện:** sau khi chạy script với đường dẫn mặc định, từ cùng thư mục demo:
 
@@ -132,7 +132,7 @@ Mở [http://127.0.0.1:5001](http://127.0.0.1:5001), vào **Models → eta-model
 | `features.py` | `to_km()` chuẩn hóa mét/km và từ chối giá trị âm, không hữu hạn hoặc sai đơn vị. |
 | `tests/test_features.py` | Đọc `test_met_sang_km` trước; các test khác bảo vệ dữ liệu và tách theo thời gian. |
 | `data/eta_orders.csv`, `generate_data.py` | CSV có sẵn và script tái tạo dữ liệu giả lập. |
-| `train.py` | `load_orders` → `time_split` → `fit_models` → `predict`/`mae`. |
+| `train.py` | `load_orders` → `time_split` → `fit_models` → `predict`/`predict_std`/`mae`. |
 | `gate.py` | Cổng MAE toàn bộ và đơn xa; trả lỗi nếu không đạt. |
 | `registry_demo.py` | `ETAModel` bọc hàm dự báo; `main()` đăng ký, đổi alias, reload và đối chiếu. |
 | `requirements.txt`, `requirements-registry.txt` | Cài pytest cho phần cơ bản; cài thêm MLflow riêng cho registry. |
