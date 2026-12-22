@@ -1,7 +1,7 @@
 import pytest
 
 from features import to_km
-from train import load_orders, time_split
+from train import LATE_THRESHOLD, fit_models, load_orders, log_loss, predict, time_split
 
 
 @pytest.fixture
@@ -32,3 +32,20 @@ def test_tach_theo_thoi_gian(orders):
     assert len(train) == 240 and len(val) == 80
     assert train[-1]["ordered_at"] < val[0]["ordered_at"]
     assert {r["order_id"] for r in train}.isdisjoint(r["order_id"] for r in val)
+
+
+def test_logistic_du_doan_xac_suat_va_cai_thien_log_loss(orders):
+    train, val = time_split(orders)
+    baseline, challenger = fit_models(train)
+    assert LATE_THRESHOLD == 30
+    assert all(0 <= predict(challenger, row["distance_km"], row["peak"]) <= 1
+               for row in val)
+    assert log_loss(val, challenger) < log_loss(val, baseline)
+
+
+def test_logistic_can_hai_lop_de_huan_luyen(orders):
+    from train import fit_logistic
+
+    only_short = [row for row in orders if row["actual_minutes"] <= LATE_THRESHOLD]
+    with pytest.raises(ValueError, match="hai lớp"):
+        fit_logistic(only_short)
