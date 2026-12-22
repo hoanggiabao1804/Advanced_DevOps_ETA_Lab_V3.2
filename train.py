@@ -1,9 +1,12 @@
-"""Hai phiên bản hồi quy tối giản, không dùng dữ liệu tương lai để fit."""
+"""XGBoost dự báo ETA theo phút, không dùng dữ liệu tương lai để fit."""
 import argparse
 import csv
 import math
 from pathlib import Path
 from statistics import mean
+
+import numpy as np
+from xgboost import XGBRegressor
 
 from features import to_km
 
@@ -28,29 +31,33 @@ def time_split(orders):
     return train, val
 
 
-def fit_line(rows):
-    x = [r["distance_km"] for r in rows]
-    y = [r["actual_minutes"] for r in rows]
-    x_mean, y_mean = mean(x), mean(y)
-    denominator = sum((v - x_mean) ** 2 for v in x)
-    if denominator == 0:
-        return y_mean, 0.0
-    slope = sum((a - x_mean) * (b - y_mean) for a, b in zip(x, y)) / denominator
-    return y_mean - slope * x_mean, slope
+def model_features(rows, use_peak):
+    return np.asarray(
+        [[row["distance_km"], row["peak"]] if use_peak else [row["distance_km"]]
+         for row in rows], dtype=float
+    )
+
+
+def fit_xgboost(rows, use_peak=False):
+    if not rows:
+        raise ValueError("Cần dữ liệu huấn luyện")
+    estimator = XGBRegressor(
+        n_estimators=120, max_depth=2, learning_rate=0.05,
+        min_child_weight=3, reg_lambda=3, objective="reg:squarederror",
+        random_state=2401, n_jobs=1,
+    )
+    estimator.fit(model_features(rows, use_peak),
+                  np.asarray([row["actual_minutes"] for row in rows], dtype=float))
+    return {"estimator": estimator, "use_peak": use_peak}
 
 
 def fit_models(train):
-    overall = fit_line(train)
-    groups = {}
-    for peak in (0, 1):
-        group = [r for r in train if r["peak"] == peak]
-        groups[peak] = fit_line(group) if len(group) >= 2 else overall
-    return overall, groups
+    return fit_xgboost(train), fit_xgboost(train, use_peak=True)
 
 
 def predict(model, km, peak):
-    intercept, slope = model[peak] if isinstance(model, dict) else model
-    return intercept + slope * km
+    row = {"distance_km": km, "peak": peak}
+    return float(model["estimator"].predict(model_features([row], model["use_peak"]))[0])
 
 
 def mae(rows, model):
